@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>NCVET Final Blueprint FG</title>
+    <script src="https://cdn.jsdelivr.net/pyodide/v0.23.4/full/pyodide.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #1a1a2e; padding: 40px; display: flex; justify-content: center; }
+        .card { background: white; width: 850px; padding: 40px; border-radius: 15px; box-shadow: 0 25px 50px rgba(0,0,0,0.3); text-align: center; }
+        .status-box { margin: 20px 0; padding: 20px; background: #f0f7ff; border-left: 5px solid #0f3460; color: #16213e; font-weight: bold; text-align: left; }
+        button { background: #e94560; color: white; border: none; padding: 20px; border-radius: 10px; cursor: pointer; width: 100%; font-size: 20px; font-weight: bold; transition: 0.3s; }
+        button:hover { background: #0f3460; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h1 style="color: #16213e;">NCVET TOOL</h1>
+    <p> </p>
+    <input type="file" id="fileInput" accept=".pptx" style="margin: 20px 0;">
+    <button id="runBtn" disabled>Rebuilding Engine...</button>
+    <div id="status" class="status-box">Ready to apply guideline parameters.</div>
+</div>
+
+<script>
+    let pyodide;
+    async function init() {
+        pyodide = await loadPyodide();
+        await pyodide.loadPackage("micropip");
+        await pyodide.pyimport("micropip").install(["python-docx", "python-pptx"]);
+        document.getElementById('runBtn').disabled = false;
+        document.getElementById('runBtn').innerText = "Generate";
+    }
+    init();
+
+    document.getElementById('runBtn').onclick = async () => {
+        const file = document.getElementById('fileInput').files[0];
+        if (!file) return;
+        document.getElementById('status').innerText = "Applying Geometry and Typography Fixes...";
+        const arrayBuffer = await file.arrayBuffer();
+        pyodide.FS.writeFile("source.pptx", new Uint8Array(arrayBuffer));
+
+        const pythonCode = `
+import docx
+from docx.shared import Inches, Pt, RGBColor
+from pptx import Presentation
+from io import BytesIO
+import base64
+import re
+
+def run_fixed_master_build():
+    prs = Presentation("source.pptx")
+    doc = docx.Document()
+    
+    # 1. GEOMETRY: Narrow Margins (0.5")
+    for section in doc.sections:
+        section.top_margin = Inches(0.5)
+        section.bottom_margin = Inches(0.5)
+        section.left_margin = Inches(0.5)
+        section.right_margin = Inches(0.5)
+
+    # 2. TYPOGRAPHY: Global Font & Spacing
+    style = doc.styles['Normal']
+    style.font.name = 'Segoe UI'
+    style.font.size = Pt(12)
+    style.paragraph_format.line_spacing = 1.15
+    style.paragraph_format.space_after = Pt(6)
+
+    # 3. CONTENT: Build with Fixed Paragraph Logic
+    for i, slide in enumerate(prs.slides):
+        if i < 3 or i > 38: continue
+        
+        title_text = slide.shapes.title.text if slide.shapes.title else "Session Content"
+        h = doc.add_heading(title_text, level=2)
+        # Apply color to the heading run directly
+        h.runs[0].font.color.rgb = RGBColor(31, 78, 120)
+        h.runs[0].font.name = 'Segoe UI'
+
+        table = doc.add_table(rows=1, cols=2)
+        table.style = 'Table Grid'
+        table.columns[0].width = Inches(1.8)
+        table.columns[1].width = Inches(5.7)
+
+        # Facilitator Column
+        cell_l = table.rows[0].cells[0]
+        p_action = cell_l.paragraphs[0]
+        run_i = p_action.add_run("[Icon: Explain]")
+        run_i.bold = True
+        run_i.italic = True
+        
+        notes = slide.notes_slide.notes_text_frame.text if slide.has_notes_slide else "Facilitate."
+        p_notes = cell_l.add_paragraph()
+        run_n = p_notes.add_run(f"Action: {notes}")
+        run_n.font.size = Pt(10) # Smaller font for technical notes
+
+        # Learner Column
+        cell_r = table.rows[0].cells[1]
+        for shape in slide.shapes:
+            if shape.has_text_frame and shape != slide.shapes.title:
+                txt = shape.text_frame.text.strip()
+                if len(txt) > 2:
+                    p = cell_r.add_paragraph(txt, style='List Bullet')
+                    p.paragraph_format.left_indent = Inches(0.25)
+            elif shape.shape_type == 13: # Picture
+                try: cell_r.add_paragraph().add_run().add_picture(BytesIO(shape.image.blob), width=Inches(4.5))
+                except: continue
+
+    out = BytesIO()
+    doc.save(out)
+    return base64.b64encode(out.getvalue()).decode('utf-8')
+
+run_fixed_master_build()
+`;
+        try {
+            const b64 = await pyodide.runPythonAsync(pythonCode);
+            const blob = new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], {type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+            const a = document.createElement('a');
+            a.href = window.URL.createObjectURL(blob);
+            a.download = 'NCVET_Fixed_Master_FG.docx';
+            a.click();
+            document.getElementById('status').innerText = "Document Exported!";
+        } catch (err) {
+            document.getElementById('status').innerText = "Error: " + err;
+        }
+    };
+</script>
+</body>
+</html>
